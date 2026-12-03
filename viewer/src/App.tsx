@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { Fade } from './Fade'
 import { Obi } from './Obi'
 import { PAPER, prepareArt, type ObiColor, type PreparedArt } from './obiColor'
@@ -13,6 +13,8 @@ import type { ConnStatus, TrackMeta, Transport } from './types'
 const params = new URLSearchParams(location.search)
 const cfg = loadConfig()
 const showQr = cfg.qr
+// 3D 表示は ?style=case のときだけ読み込む（three.js を既定の平面表示に載せない）
+const CaseView = lazy(() => import('./case3d/CaseView'))
 
 type Mode = 'ble' | 'http' | 'demo' | 'none' | null
 
@@ -29,6 +31,9 @@ export function App() {
   useScreen()
   const [mode, setMode] = useState<Mode>(null)
   const [status, setStatus] = useState<ConnStatus>('idle')
+  // WebGL が使えなければ自動で平面表示へ
+  const [use3d, setUse3d] = useState(cfg.style === 'case')
+  const to2d = useCallback(() => setUse3d(false), [])
   const [state, dispatch] = useReducer(displayReducer<PreparedArt>, undefined, initialDisplayState<PreparedArt>)
   const stateRef = useRef(state)
   const transport = useRef<Transport | null>(null)
@@ -126,8 +131,25 @@ export function App() {
 
   return (
     <div className="root" style={{ backgroundColor: color.ground }}>
-      <Fade className="bg" src={art} render={(s) => <img src={s} alt="" className="bg-img" />} />
-      {meta ? <Track meta={meta} art={art} pending={artPending} color={color} /> : !showButton && <Placeholder />}
+      {use3d ? (
+        (meta || !showButton) && (
+          <Guard3d onError={to2d}>
+            <Suspense fallback={null}>
+              <CaseView meta={meta} art={state.shownArt} qr={showQr} onFail={to2d} />
+              {meta && (
+                <h1 className="sr-only" lang="ja">
+                  {meta.title} / {meta.artist}
+                </h1>
+              )}
+            </Suspense>
+          </Guard3d>
+        )
+      ) : (
+        <>
+          <Fade className="bg" src={art} render={(s) => <img src={s} alt="" className="bg-img" />} />
+          {meta ? <Track meta={meta} art={art} pending={artPending} color={color} /> : !showButton && <Placeholder />}
+        </>
+      )}
       {showButton && (
         <div className="connect-wrap">
           <button className="connect" onClick={connect}>
@@ -149,6 +171,20 @@ export function App() {
       )}
     </div>
   )
+}
+
+/** 3D 表示のチャンク読込失敗（オフラインで未キャッシュ等）や描画エラーを捕まえて平面表示に戻す */
+class Guard3d extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    this.props.onError()
+  }
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
 }
 
 /** アートなし: 空のジュエルケースに収まったディスク */

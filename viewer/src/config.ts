@@ -4,6 +4,8 @@ export interface Config {
   any: boolean
   /** 新しい曲のアートをこの ms だけ待ってから切り替える（0: 待たずに切替） */
   hold: number
+  /** 表示スタイル: flat = 平面の帯つきジャケット（既定）/ case = 3D のジュエルケース */
+  style: 'flat' | 'case'
 }
 
 interface Store {
@@ -13,7 +15,7 @@ interface Store {
 }
 
 const KEY = 'psv-config'
-const KEYS = ['qr', 'mode', 'any', 'hold'] as const
+const KEYS = ['qr', 'mode', 'any', 'hold', 'style'] as const
 
 /** クエリパラメータを localStorage に永続化（インストール済み PWA は start_url にクエリが付かないため）。?reset=1 で消去 */
 export function resolveConfig(search: string, store: Store | null): Config {
@@ -43,7 +45,7 @@ export function resolveConfig(search: string, store: Store | null): Config {
   const m = saved.mode
   const h = saved.hold === undefined || saved.hold === '' ? NaN : Number(saved.hold)
   const hold = Number.isFinite(h) && h >= 0 ? Math.min(Math.round(h), 30000) : 3000
-  return { qr: saved.qr !== '0', mode: m === 'ble' || m === 'http' ? m : null, any: saved.any === '1', hold }
+  return { qr: saved.qr !== '0', mode: m === 'ble' || m === 'http' ? m : null, any: saved.any === '1', hold, style: saved.style === 'case' ? 'case' : 'flat' }
 }
 
 export function loadConfig(): Config {
