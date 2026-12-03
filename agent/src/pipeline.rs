@@ -18,7 +18,7 @@ const ART_CACHE: usize = 64;
 
 pub enum Msg {
     Track(TrackInfo, &'static str),
-    ArtDone { gen: u64, key: String, art: Option<Arc<Vec<u8>>>, src: String, ms: u128, cacheable: bool, retryable: bool },
+    ArtDone { gen: u64, key: String, art: Option<Arc<Vec<u8>>>, src: String, ms: u128, cacheable: bool, retryable: bool, scans: usize },
     IndexReady,
     /// The filesystem index was (re)built.
     FsIndexReady,
@@ -53,7 +53,8 @@ fn find_art(job: &ArtJob, music: &Arc<MusicFiles>, max_px: u32, max_bytes: usize
     let why_nml = if job.paths.is_empty() { "not in collection" } else { "collection path missing" };
     let (cands, exact) = music.lookup(&job.title);
     let refs: Vec<&str> = cands.iter().map(|s| s.as_str()).collect();
-    let Some(pick) = crate::fsindex::choose_candidate(&refs, exact, &job.artist, crate::fsindex::read_tag_artists) else {
+    let picks = crate::fsindex::choose_candidates(&refs, exact, &job.artist, crate::fsindex::read_tag_artists);
+    if picks.is_empty() {
         let mut why = if music.index().is_none() {
             format!("{why_nml}, fs-index not ready")
         } else if cands.is_empty() {
@@ -65,12 +66,22 @@ fn find_art(job: &ArtJob, music: &Arc<MusicFiles>, max_px: u32, max_bytes: usize
             why.push_str("; rescanning");
         }
         return (ArtResult::NotFound, why, true);
-    };
-    crate::log(&format!("art: fs-index -> {pick}"));
-    match crate::art::load_art(std::slice::from_ref(&pick), max_px, max_bytes) {
-        ArtResult::Found(s, a) => (ArtResult::Found(format!("{s} via fs-index"), a), String::new(), false),
-        ArtResult::NotFound => (ArtResult::NotFound, "fs-index file has no art".into(), false),
-        e => (e, String::new(), false),
+    }
+    // all artist-matched files in order, so e.g. an art-less .wav doesn't hide an .mp3 with art
+    let mut err: Option<String> = None;
+    for pick in &picks {
+        match crate::art::load_art(std::slice::from_ref(pick), max_px, max_bytes) {
+            ArtResult::Found(s, a) => {
+                crate::log(&format!("art: fs-index -> {pick}"));
+                return (ArtResult::Found(format!("{s} via fs-index"), a), String::new(), false);
+            }
+            ArtResult::NotFound => {}
+            ArtResult::Error(e) => err = Some(e),
+        }
+    }
+    match err {
+        Some(e) => (ArtResult::Error(e), String::new(), false),
+        None => (ArtResult::NotFound, format!("fs-index: {} file(s) without art", picks.len()), false),
     }
 }
 
@@ -96,6 +107,8 @@ pub struct Pipeline {
     cur_job: Option<(ArtJob, String)>,
     /// The current track's art was not found but an fs rescan may find it.
     cur_retryable: bool,
+    /// An art worker for the current gen is running.
+    art_in_flight: bool,
 }
 
 impl Pipeline {
@@ -118,6 +131,7 @@ impl Pipeline {
             cache_order: VecDeque::new(),
             cur_job: None,
             cur_retryable: false,
+            art_in_flight: false,
         }
     }
 
@@ -153,14 +167,18 @@ impl Pipeline {
     fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Track(info, via) => self.on_track(info, via),
-            Msg::ArtDone { gen, key, art, src, ms, cacheable, retryable } => {
+            Msg::ArtDone { gen, key, art, src, ms, cacheable, retryable, scans } => {
                 if cacheable {
                     self.cache_put(key, art.clone());
                 }
                 if gen != self.gen {
                     return;
                 }
+                self.art_in_flight = false;
                 self.cur_retryable = art.is_none() && retryable;
+                // a scan finished while this lookup ran: its FsIndexReady may have been
+                // skipped (pending), so retry now against the new index
+                let rescanned = self.music.scan_count() != scans;
                 let note = match &art {
                     Some(a) => format!("art: {}KB ({src}, {ms}ms)", a.len().div_ceil(1024)),
                     None if src.is_empty() => format!("art: not found ({ms}ms)"),
@@ -172,15 +190,11 @@ impl Pipeline {
                     // late artwork: publish again with a new seq
                     self.publish(art, &format!("{note} [late]"));
                 }
-            }
-            Msg::FsIndexReady => {
-                if self.cur_retryable && !self.published_with_art && self.pending.is_none() {
-                    if let Some((job, key)) = self.cur_job.clone() {
-                        self.cur_retryable = false;
-                        self.spawn_art(job, key, false);
-                    }
+                if rescanned {
+                    self.retry_after_scan();
                 }
             }
+            Msg::FsIndexReady => self.retry_after_scan(),
             Msg::IndexReady => {
                 if let Some(raw) = self.last_raw.clone() {
                     if !self.found_entry {
@@ -250,6 +264,7 @@ impl Pipeline {
         self.published_with_art = false;
         self.cur_retryable = false;
         self.cur_job = None;
+        self.art_in_flight = false;
         let key = if paths.is_empty() {
             format!("fs:{}\u{1f}{}", normalize(&info.title), normalize(&info.artist))
         } else {
@@ -270,11 +285,22 @@ impl Pipeline {
         self.spawn_art(job, key, true);
     }
 
+    /// The fs index was rebuilt: look again for the current track's missing art.
+    fn retry_after_scan(&mut self) {
+        if self.cur_retryable && !self.published_with_art && !self.art_in_flight && self.pending.is_none() {
+            if let Some((job, key)) = self.cur_job.clone() {
+                self.cur_retryable = false;
+                self.spawn_art(job, key, false);
+            }
+        }
+    }
+
     fn spawn_art(&mut self, job: ArtJob, key: String, allow_rescan: bool) {
         let (gen, tx, max_px, max_bytes, music) = (self.gen, self.tx.clone(), self.art_max_px, self.art_max_bytes, self.music.clone());
         let spawned = std::thread::Builder::new().name("art".into()).spawn(move || {
             let t0 = Instant::now();
             crate::art::lower_thread_priority();
+            let scans = music.scan_count();
             let (r, why, retryable) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find_art(&job, &music, max_px, max_bytes, allow_rescan)))
                 .unwrap_or_else(|_| (ArtResult::Error("panic".into()), String::new(), false));
             let (src, art, cacheable) = match r {
@@ -282,8 +308,9 @@ impl Pipeline {
                 ArtResult::NotFound => (why, None, !retryable),
                 ArtResult::Error(e) => (format!("error: {e}"), None, false),
             };
-            let _ = tx.send(Msg::ArtDone { gen, key, art, src, ms: t0.elapsed().as_millis(), cacheable, retryable });
+            let _ = tx.send(Msg::ArtDone { gen, key, art, src, ms: t0.elapsed().as_millis(), cacheable, retryable, scans });
         });
+        self.art_in_flight = spawned.is_ok();
         if spawned.is_err() && self.pending.take().is_some() {
             self.publish(None, "art: thread spawn failed");
         }

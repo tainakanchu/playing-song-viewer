@@ -105,11 +105,63 @@ fn has_audio_ext(name: &str) -> bool {
     }
 }
 
-/// The last `n` components (dir/.../file) of a path, normalized, for artist matching.
-fn tail_components(p: &str, n: usize) -> String {
+/// Normalized path parts that may name the artist: the artist and album dirs, and for
+/// "Artist - Title" filenames the part before " - ". The title itself is never included.
+fn path_artist_parts(p: &str) -> Vec<String> {
     let parts: Vec<&str> = p.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
-    let start = parts.len().saturating_sub(n);
-    normalize(&parts[start..].join("/"))
+    let mut out = Vec::new();
+    if parts.len() >= 3 {
+        out.push(normalize(parts[parts.len() - 3]));
+    }
+    if parts.len() >= 2 {
+        out.push(normalize(parts[parts.len() - 2]));
+    }
+    if let Some(f) = parts.last() {
+        let stem = file_stem(f);
+        let stem = strip_track_no(stem).unwrap_or(stem);
+        if let Some(i) = stem.find(" - ") {
+            out.push(normalize(&stem[..i]));
+        }
+    }
+    out
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xAC00..=0xD7AF | 0x20000..=0x2FFFF)
+}
+
+/// Does `hay` (normalized artist field / dir name) name the artist `token`?
+/// - equal, or its first artist / part before " - " equals the token;
+/// - CJK tokens of >= 2 chars: substring (no word boundaries in CJK);
+/// - other tokens of >= 4 chars: contained at word boundaries;
+/// - shorter tokens: equality only.
+pub fn artist_matches(hay: &str, token: &str) -> bool {
+    if token.is_empty() || hay.is_empty() {
+        return false;
+    }
+    let before_dash = hay.split(" - ").next().unwrap_or(hay).trim();
+    if hay == token || before_dash == token || first_artist_token(hay) == token || first_artist_token(before_dash) == token {
+        return true;
+    }
+    let n = token.chars().count();
+    if token.chars().any(is_cjk) {
+        return n >= 2 && hay.contains(token);
+    }
+    if n < 4 {
+        return false;
+    }
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric());
+    let mut from = 0;
+    while let Some(i) = hay[from..].find(token) {
+        let st = from + i;
+        let en = st + token.len();
+        if !word(hay[..st].chars().next_back()) && !word(hay[en..].chars().next()) {
+            return true;
+        }
+        from = st + hay[st..].chars().next().map_or(1, |c| c.len_utf8());
+    }
+    false
 }
 
 pub struct FsIndex {
@@ -176,22 +228,55 @@ impl FsIndex {
     }
 }
 
+const WALK_MAX_ENTRIES: usize = 200_000;
+const WALK_MAX_TIME: Duration = Duration::from_secs(30);
+
+fn skip_dir(name: &str) -> bool {
+    let l = name.to_lowercase();
+    name.starts_with('.')
+        || name.starts_with('$')
+        || l == "system volume information"
+        || l == "appdata"
+        || l == "windows"
+        || l == "programdata"
+        || l.starts_with("program files")
+        || l.starts_with("onedrive")
+}
+
 /// Recursively list audio files under `roots` (junctions / symlinks are not followed).
 pub fn walk(roots: &[String]) -> Vec<String> {
+    let (v, stopped) = walk_limited(roots, WALK_MAX_ENTRIES, WALK_MAX_TIME);
+    if let Some(why) = stopped {
+        crate::log(&format!("fs-index: walk stopped early ({why}); {} files indexed", v.len()));
+    }
+    v
+}
+
+/// Walk with a cap on visited entries / time. Returns (files, Some(reason) if stopped early).
+pub fn walk_limited(roots: &[String], max_entries: usize, max_time: Duration) -> (Vec<String>, Option<String>) {
+    let t0 = Instant::now();
     let mut out = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|r| (PathBuf::from(r), 0)).collect();
+    let mut entries = 0usize;
     while let Some((dir, depth)) = stack.pop() {
         if depth == 0 && !seen.insert(dir.clone()) {
             continue;
         }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
+            entries += 1;
+            if entries > max_entries {
+                return (out, Some(format!("> {max_entries} entries")));
+            }
+            if entries % 1024 == 0 && t0.elapsed() > max_time {
+                return (out, Some(format!("> {}s", max_time.as_secs())));
+            }
             let Ok(ft) = e.file_type() else { continue };
             let name = e.file_name();
             let name = name.to_string_lossy();
             if ft.is_dir() {
-                if depth < MAX_DEPTH && !name.starts_with('.') && !name.starts_with('$') && name != "System Volume Information" {
+                if depth < MAX_DEPTH && !skip_dir(&name) {
                     stack.push((e.path(), depth + 1));
                 }
             } else if ft.is_file() && has_audio_ext(&name) {
@@ -199,7 +284,7 @@ pub fn walk(roots: &[String]) -> Vec<String> {
             }
         }
     }
-    out
+    (out, None)
 }
 
 /// Music roots from collection paths: each file's album dir's parent's parent
@@ -225,8 +310,8 @@ pub fn derive_roots<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
                 }
             }
         }
-        // at least one directory below the drive / filesystem root
-        if !ok || !cur.trim_start_matches(['\\', '/']).contains(['\\', '/']) {
+        // at least two directories below the drive / filesystem root
+        if !ok || dirs_below_root(cur) < 2 {
             continue;
         }
         if cur.starts_with("\\\\") || cur.starts_with("//") {
@@ -247,6 +332,14 @@ pub fn derive_roots<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
         out.push(root);
     }
     dedupe_nested(out)
+}
+
+fn dirs_below_root(p: &str) -> usize {
+    let parts: Vec<&str> = p.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+    match parts.first() {
+        Some(f) if f.ends_with(':') => parts.len() - 1,
+        _ => parts.len(),
+    }
 }
 
 /// Drop roots that are inside another root (case-insensitive).
@@ -275,33 +368,37 @@ pub fn first_artist_token(artist: &str) -> String {
     a[..end].trim().to_string()
 }
 
-/// Pick a file among title candidates. Wrong art is worse than no art (same policy as
-/// NML matching), so a candidate is accepted only if its path (artist/album/file) or tag
-/// artist / album artist matches the first artist token. When Traktor sent no artist,
-/// only an exact title match with exactly one candidate is accepted.
-pub fn choose_candidate(cands: &[&str], exact: bool, artist: &str, tag_artists: impl Fn(&str) -> Vec<String>) -> Option<String> {
+/// Tag reads per lookup are capped (cheap, but not free on a slow disk).
+const MAX_TAG_READS: usize = 16;
+
+/// Pick files among title candidates. Wrong art is worse than no art (same policy as NML
+/// matching), so a candidate is accepted only if an artist dir / album dir /
+/// "Artist - " filename part, or its tag artist / album artist, names the first artist
+/// (see `artist_matches`). When Traktor sent no artist, only an exact title match with
+/// exactly one candidate is accepted. Returns all accepted candidates, best first.
+pub fn choose_candidates(cands: &[&str], exact: bool, artist: &str, tag_artists: impl Fn(&str) -> Vec<String>) -> Vec<String> {
     if cands.is_empty() {
-        return None;
+        return vec![];
     }
-    let token = first_artist_token(artist);
+    let mut token = first_artist_token(artist);
     if token.is_empty() {
-        return (exact && cands.len() == 1).then(|| cands[0].to_string());
+        // e.g. "&ME", "x ..." where the artist starts with a separator
+        token = normalize(artist);
     }
-    // 1-char tokens must equal a path component / tag artist; longer ones may be contained
-    let short = token.chars().count() < 2;
-    let hit = |hay: &str| if short { hay == token || first_artist_token(hay) == token } else { hay.contains(&token) };
-    for c in cands {
-        let tail = tail_components(c, 3);
-        if (short && tail.split('/').any(|p| hit(p))) || (!short && hit(&tail)) {
-            return Some(c.to_string());
-        }
+    if token.is_empty() {
+        return if exact && cands.len() == 1 { vec![cands[0].to_string()] } else { vec![] };
     }
-    for c in cands {
-        if tag_artists(c).iter().any(|t| hit(&normalize(t))) {
-            return Some(c.to_string());
-        }
+    let by_path: Vec<String> =
+        cands.iter().filter(|c| path_artist_parts(c).iter().any(|p| artist_matches(p, &token))).map(|c| c.to_string()).collect();
+    if !by_path.is_empty() {
+        return by_path;
     }
-    None
+    cands
+        .iter()
+        .take(MAX_TAG_READS)
+        .filter(|c| tag_artists(c).iter().any(|t| artist_matches(&normalize(t), &token)))
+        .map(|c| c.to_string())
+        .collect()
 }
 
 /// Tag artist + album artist (tags only; no audio properties, no pictures).
@@ -445,7 +542,7 @@ impl MusicFiles {
         true
     }
 
-    #[cfg(test)]
+    /// Completed scans so far.
     pub fn scan_count(&self) -> usize {
         self.scans.load(Ordering::SeqCst)
     }
@@ -463,7 +560,7 @@ impl MusicFiles {
         }
         let me = self.clone();
         let spawned = std::thread::Builder::new().name("fs-index".into()).spawn(move || {
-            crate::art::lower_thread_priority();
+            crate::art::background_thread_mode();
             let t0 = Instant::now();
             let r = std::panic::catch_unwind(|| FsIndex::build(walk(&roots)));
             match r {
@@ -594,43 +691,74 @@ mod tests {
         assert_eq!(first_artist_token("甲、乙"), "甲");
         assert_eq!(first_artist_token("Plain"), "plain");
 
-        let c = [r"C:\M\Other\Album\05 Intro.mp3", r"C:\M\鐘奕安 - Andy Maker\一體多面\05 Intro.mp3"];
         let none = |_: &str| -> Vec<String> { vec![] };
-        // artist in path wins (variant char in feat. part does not matter)
-        assert_eq!(choose_candidate(&c, true, "鐘奕安 Feat. 陳嫻靜", none).unwrap(), c[1]);
+        let pick = |c: &[&str], exact: bool, artist: &str, tags: &dyn Fn(&str) -> Vec<String>| choose_candidates(c, exact, artist, tags);
+
+        let c = [r"C:\M\Other\Album\05 Intro.mp3", r"C:\M\鐘奕安 - Andy Maker\一體多面\05 Intro.mp3"];
+        // CJK artist in the artist dir ("鐘奕安 - Andy Maker"); variant char in the feat. part doesn't matter
+        assert_eq!(pick(&c, true, "鐘奕安 Feat. 陳嫻靜", &none), vec![c[1].to_string()]);
         // artist only in tags
         let c2 = [r"C:\M\Compilations\Hits\01 Intro.mp3", r"C:\M\Compilations\Other\02 Intro.mp3"];
         let tags = |p: &str| -> Vec<String> {
             if p.contains("Other") {
-                vec!["Bar feat. Foo".into(), "Bar".into()]
+                vec!["Bar feat. Foo".into(), "Barbara".into()]
             } else {
                 vec!["Baz".into()]
             }
         };
-        assert_eq!(choose_candidate(&c2, true, "BAR & Someone", tags).unwrap(), c2[1]);
-        assert_eq!(choose_candidate(&c2, false, "BAR & Someone", tags).unwrap(), c2[1]);
+        assert_eq!(pick(&c2, true, "BAR & Someone", &tags), vec![c2[1].to_string()]);
+        assert_eq!(pick(&c2, false, "BAR & Someone", &tags), vec![c2[1].to_string()]);
         // no artist match -> refuse, even for a single candidate or the same album dir
-        assert!(choose_candidate(&c2, true, "Nobody", tags).is_none());
+        assert!(pick(&c2, true, "Nobody", &tags).is_empty());
         let c3 = [r"C:\M\A\B\01 Intro.mp3", r"C:\M\A\B\01 Intro.m4a"];
-        assert!(choose_candidate(&c3, true, "Nobody", none).is_none());
-        assert!(choose_candidate(&c3[..1], true, "Nobody", none).is_none());
+        assert!(pick(&c3, true, "Nobody", &none).is_empty());
+        assert!(pick(&c3[..1], true, "Nobody", &none).is_empty());
         // no artist from Traktor: only an exact, unique title match
-        assert_eq!(choose_candidate(&c3[..1], true, "", none).unwrap(), c3[0]);
-        assert!(choose_candidate(&c3[..1], false, "", none).is_none());
-        assert!(choose_candidate(&c3, true, "", none).is_none());
+        assert_eq!(pick(&c3[..1], true, "", &none), vec![c3[0].to_string()]);
+        assert!(pick(&c3[..1], false, "", &none).is_empty());
+        assert!(pick(&c3, true, "", &none).is_empty());
+        // all artist-matched candidates are returned (load_art tries them in order)
+        let c3b = [r"C:\M\Nobody\B\01 Intro.wav", r"C:\M\Nobody\B\01 Intro.mp3"];
+        assert_eq!(pick(&c3b, true, "Nobody", &none).len(), 2);
         // "music" in the root path must not count as an artist match
         let c4 = [r"C:\Users\k\Music\A\B\01 Intro.mp3", r"C:\Users\k\Music\C\D\01 Intro.mp3"];
-        assert!(choose_candidate(&c4, true, "Music", none).is_none());
-        // 1-char artist: must equal a path component / tag artist, not just be contained
+        assert!(pick(&c4, true, "Music", &none).is_empty());
+        // short tokens: equality only
         let c5 = [r"C:\M\Abc\Album\01 Intro.mp3", r"C:\M\A\Album\01 Intro.mp3"];
-        assert_eq!(choose_candidate(&c5, true, "A", none).unwrap(), c5[1]);
-        assert!(choose_candidate(&c5[..1], true, "A", none).is_none());
+        assert_eq!(pick(&c5, true, "A", &none), vec![c5[1].to_string()]);
+        assert!(pick(&c5[..1], true, "A", &none).is_empty());
+        // the title / filename itself never counts as an artist match
+        let c6 = [r"C:\M\Various\Hits\01 Love Song.mp3"];
+        assert!(pick(&c6, true, "Love", &none).is_empty());
+        assert!(pick(&c6, true, "Love Song", &none).is_empty());
+        // ... but the "Artist - " part of an "Artist - Title" filename does
+        let c7 = [r"C:\Downloads\DJ\Mixes\Some DJ - Night Drive.flac"];
+        assert_eq!(pick(&c7, true, "Some DJ", &none).len(), 1);
+        // artist starting with a separator: use the whole artist
+        let c8 = [r"C:\M\&ME\Album\01 Intro.mp3"];
+        assert_eq!(pick(&c8, true, "&ME", &none).len(), 1);
+    }
+
+    #[test]
+    fn artist_match_rules() {
+        assert!(artist_matches("鐘奕安 - andy maker", "鐘奕安"));
+        assert!(artist_matches("鐘奕安 feat. 陳嫺靜", "鐘奕安"));
+        assert!(!artist_matches("鐘", "鐘奕安"));
+        assert!(artist_matches("the beatles", "beatles"));
+        assert!(!artist_matches("beatlesque", "beatles"));
+        assert!(artist_matches("daft punk", "daft punk"));
+        assert!(artist_matches("abc feat. x", "abc"));
+        assert!(artist_matches("abc - live", "abc"));
+        assert!(!artist_matches("abc def", "abc"));
+        assert!(!artist_matches("barbara", "bar"));
+        assert!(!artist_matches("", "x"));
     }
 
     #[test]
     fn roots_from_collection() {
         let mut paths: Vec<String> = (0..95).map(|i| format!(r"C:\Users\k\Music\iTunes\iTunes Media\Music\A{i}\B\{i}.mp3")).collect();
-        paths.extend((0..4).map(|i| format!(r"D:\DJ\x\y\{i}.mp3")));
+        paths.extend((0..4).map(|i| format!(r"D:\DJ\x\y\{i}.mp3"))); // D:\DJ: only 1 level below the drive
+        paths.extend((0..4).map(|i| format!(r"C:\Users\a\b\{i}.mp3"))); // C:\Users: same
         paths.push(r"E:\a.mp3".into());
         paths.push(r"\\nas\share\a\b\c.mp3".into());
         let r = derive_roots(paths.iter().map(|s| s.as_str()));
@@ -648,10 +776,18 @@ mod tests {
         touch(&d.join("Artist/Album/cover.jpg"));
         touch(&d.join("Artist/Album2/1-02 Song Two.FLAC"));
         touch(&d.join(".hidden/01 Hidden.mp3"));
+        touch(&d.join("AppData/Local/x/01 Cache.mp3"));
+        touch(&d.join("OneDrive - Corp/01 Synced.mp3"));
+        touch(&d.join("Program Files (x86)/App/01 Sound.wav"));
         let root = d.to_string_lossy().to_string();
         let mut files = walk(&[root.clone()]);
         files.sort();
         assert_eq!(files.len(), 2, "{files:?}");
+        // cap on visited entries
+        let (few, stopped) = walk_limited(&[root.clone()], 3, Duration::from_secs(30));
+        assert!(stopped.is_some() && few.len() <= 3);
+        let (_, stopped) = walk_limited(&[root.clone()], 1000, Duration::from_secs(30));
+        assert!(stopped.is_none());
 
         let (tx, rx) = mpsc::channel::<()>();
         let tx = Mutex::new(tx);
