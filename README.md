@@ -3,11 +3,12 @@
 DJ 中に Traktor でかけている曲 (タイトル / アーティスト / BPM / アートワーク) を、観客や自分のスマホにリアルタイム表示するビューア。
 
 ```
-Traktor ──(Broadcasting / Ogg)──▶ psv-agent (Windows) ──BLE──▶ Android Chrome の Viewer PWA
+Traktor ──(Broadcasting / Ogg)──▶ psv-agent (Windows) ──BLE──▶ Android Chrome / iPad Bluefy の Viewer
                                         └─ LAN フォールバック: http://<PC の IP>:8080/
 ```
 
 - Viewer: https://tainakanchu.github.io/playing-song-viewer/ (PWA。一度開けばオフラインでも起動する)
+- 動作確認済みの端末: Android (Chrome) と iPad (Bluefy。App Store の Web Bluetooth 対応ブラウザ)。iPad の Safari は Web Bluetooth 非対応のため使えない
 - `agent/` (Rust 製 psv-agent): Traktor の配信メタデータを受け、collection.nml からアート・BPM を補完して BLE (または HTTP/SSE) で配信
 - `viewer/` (React + Vite): 表示側。GitHub Pages とエージェント内蔵配信で同一ビルドを共用
 - 通信仕様: [docs/protocol.md](docs/protocol.md)
@@ -25,16 +26,18 @@ Traktor ──(Broadcasting / Ogg)──▶ psv-agent (Windows) ──BLE──�
    - Mount: 空
    - Password: 何でもよい
    - Format: Ogg
-3. スマホ (Android Chrome) で、オンラインの状態で上記 Viewer URL を一度開き、「ホーム画面に追加」する。
-4. スマホの Bluetooth をオンにする。
+3. スマホ (Android Chrome) で、オンラインの状態で上記 Viewer URL を一度開き、「ホーム画面に追加」する。iPad の場合は App Store から Bluefy をインストールし、同じ URL を Bluefy で開く。
+4. スマホ / iPad の Bluetooth をオンにする。
 5. Windows ファイアウォールのダイアログ (8080) は LAN フォールバックを使うときだけ許可すればよい。BLE のみなら不要。
 
 ## 当日の手順
 
 1. `start.bat` をダブルクリック (コンソールに QR とログが出る)
 2. Traktor の Broadcast を ON
-3. スマホで Viewer を開く
+3. スマホ (Android Chrome) または iPad (Bluefy) で Viewer を開く
 4. 「PCに接続」をタップし、チューザーから PC を選ぶ
+
+iPad の注意: 画面の自動ロックを「なし」にしておく (設定 > 画面表示と明るさ > 自動ロック)。Bluefy では画面スリープ防止 (wake lock) が効かない可能性があるため、念のための設定。
 
 LAN フォールバック: 同じネットワークなら `http://<PC の IP>:8080/` を開くだけで表示できる (エージェント起動時のコンソールに URL と QR が出る)。
 
@@ -54,7 +57,7 @@ LAN フォールバック: 同じネットワークなら `http://<PC の IP>:80
 - 接続が固まった / 違う PC を選んだ: 画面のステータスドットを長押しすると再選択できる。
 - 曲が出ない: エージェントのログに `meta in` の行が出ているか確認。出なければ Traktor の Broadcasting 設定と Broadcast ON を見直す。
 - アートの表示が遅い: `psv-agent.toml` の `art_max_bytes` を下げる (既定 61440)。`art_max_px` も調整可。
-- iPad / iPhone: Safari は Web Bluetooth 非対応。Bluefy などの対応ブラウザを試すか、LAN モード (`http://<PC>:8080/`) を使う。
+- iPad / iPhone: Safari は Web Bluetooth 非対応。iPad は Bluefy で Viewer の URL を開き「PCに接続」をタップする (実機で動作確認済み)。代替として LAN モード (`http://<PC>:8080/`) も使える。
 
 ## 開発
 
