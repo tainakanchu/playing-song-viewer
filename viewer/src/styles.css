@@ -1,0 +1,130 @@
+/*
+ * 帯つきの CD をフロアに掲げる画面。
+ * ジャケットが主役、帯（obi）が曲名とアーティストを担う。動くのは曲替わりの瞬間だけ。
+ */
+:root {
+  color-scheme: dark;
+  --paper: #e6e5e1;
+  --ink: #151515;
+  --case: #1b1b1b;
+  --serif: "Noto Serif CJK JP", "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", serif;
+  --sans: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "YuGothic", sans-serif;
+  --ease-slide: cubic-bezier(.2, .75, .2, 1);
+  /* 余白 */
+  --g: max(16px, 4vmin);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body, #root { height: 100%; }
+html, body { overscroll-behavior: none; }
+body {
+  background: #000; color: #fff; overflow: hidden;
+  font-family: var(--sans);
+  -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  -webkit-font-smoothing: antialiased;
+}
+.root { position: fixed; inset: 0; overflow: hidden; background: #000; transition: background-color .8s; }
+
+/* 背景: 帯と同じ色相のごく暗い地色に、ぼかしたジャケットをうっすら重ねる（色面ではなく気配程度） */
+.bg { position: absolute; inset: -12%; filter: blur(40px) brightness(.55); opacity: .22; }
+.fade-layer { position: absolute; inset: 0; animation: fadein .8s ease-out both; }
+.bg-img, .cover-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@keyframes fadein { from { opacity: 0; } }
+
+/* ---- 配置 ----
+ * --j: ジャケット一辺。帯は横画面で左端に縦帯、縦画面で下端に横帯として掛かる。
+ * --ov: 帯がジャケットに掛かる幅（折り返し分）
+ */
+.stage {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: var(--g);
+  padding-bottom: max(var(--g), env(safe-area-inset-bottom));
+}
+.set { position: relative; flex: none; width: var(--j); height: var(--j); }
+
+.cover {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 2px;
+  background: var(--case);
+  /* ケースの縁 + 机に置いたような短い影 + 浮きの影 */
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, .07),
+    0 .4vmin .8vmin rgba(0, 0, 0, .55),
+    0 2.4vmin 5vmin rgba(0, 0, 0, .45);
+}
+.cover-fade { position: absolute; inset: 0; transition: opacity .6s; }
+.cover.pending .cover-fade { opacity: .5; }
+.disc { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* ---- 帯 ---- */
+.obi-slot {
+  position: absolute; overflow: hidden; border-radius: 1px;
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .3), .3vmin .3vmin 1vmin rgba(0, 0, 0, .45);
+}
+.obi {
+  position: absolute; inset: 0; display: grid;
+  background: var(--obi-bg, var(--paper)); color: var(--obi-fg, var(--ink));
+  transition: background-color .8s, color .8s;
+  padding: calc(var(--j) * .05);
+}
+.obi-title, .obi-artist {
+  min-width: 0; min-height: 0; width: 100%; height: 100%; overflow: hidden;
+  word-break: auto-phrase; line-break: strict; overflow-wrap: anywhere;
+}
+.obi-title {
+  grid-area: title;
+  font-family: var(--serif); font-weight: 900; line-height: 1.14; letter-spacing: .02em;
+}
+.obi-artist {
+  grid-area: artist;
+  font-family: var(--sans); font-weight: 700; line-height: 1.25; letter-spacing: .03em;
+}
+/* バーコードの位置に QR。白地＋静寂域 */
+.obi-code { grid-area: code; background: #fff; padding: calc(var(--j) * .012); aspect-ratio: 1; }
+
+@media (orientation: landscape) {
+  .stage { --j: min(100vh - 2 * var(--g), (100vw - 2 * var(--g)) / 1.36); }
+  .with-obi { --ow: calc(var(--j) * .4); --ov: calc(var(--j) * .07); margin-left: calc(var(--ow) - var(--ov)); }
+  .obi-slot { top: 0; bottom: 0; left: calc(var(--ov) - var(--ow)); width: var(--ow); }
+  .obi {
+    grid-template: "artist title" minmax(0, 1fr) "code code" auto / minmax(0, .27fr) minmax(0, .73fr);
+    column-gap: calc(var(--j) * .025); row-gap: calc(var(--j) * .04);
+  }
+  .obi-title, .obi-artist { writing-mode: vertical-rl; text-orientation: mixed; }
+  .obi:not(.has-qr) { grid-template: "artist title" minmax(0, 1fr) / minmax(0, .27fr) minmax(0, .73fr); }
+  .obi-code { width: 72%; justify-self: center; }
+  .obi.enter { animation: slide-y .8s var(--ease-slide) both; }
+}
+@media (orientation: portrait) {
+  .stage { --j: min(100vw - 2 * var(--g), (100vh - 2 * var(--g)) / 1.8); }
+  .with-obi { --oh: calc(var(--j) * .76); --ov: calc(var(--j) * .06); margin-bottom: calc(var(--oh) - var(--ov)); }
+  .obi-slot { left: 0; right: 0; top: calc(var(--j) - var(--ov)); height: var(--oh); }
+  .obi {
+    grid-template: "title title" minmax(0, 1fr) "artist code" calc(var(--j) * .23) / minmax(0, 1fr) auto;
+    column-gap: calc(var(--j) * .04); row-gap: calc(var(--j) * .03);
+  }
+  .obi:not(.has-qr) { grid-template: "title" minmax(0, 1fr) "artist" calc(var(--j) * .12) / minmax(0, 1fr); }
+  .obi-code { width: calc(var(--j) * .23); }
+  .obi.enter { animation: slide-x .8s var(--ease-slide) both; }
+}
+@keyframes slide-y { from { transform: translateY(-100%); } }
+@keyframes slide-x { from { transform: translateX(-100%); } }
+
+/* ---- 接続前 ---- */
+.connect-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--g); }
+.connect {
+  font-family: var(--sans); font-weight: 700; font-size: clamp(1.25rem, 5.5vmin, 2.25rem); letter-spacing: .04em;
+  color: var(--ink); background: var(--paper); border: 0; border-radius: 2px; padding: .75em 1.5em;
+}
+.connect:active { background: #c9c8c3; }
+.connect:focus-visible { outline: 2px solid var(--paper); outline-offset: 4px; }
+
+/* 状態ドット: 右上の隅に小さく。接続済みはほぼ見えない */
+.dot { position: absolute; right: 0; top: 0; width: 44px; height: 44px; border: 0; background: none; padding: 0; opacity: .45; }
+.dot::after { content: ""; position: absolute; right: 14px; top: 14px; width: 6px; height: 6px; border-radius: 50%; background: #777; }
+.dot.ok { opacity: .2; } .dot.ok::after { background: #5f9a6d; }
+.dot.warn::after { background: #c39a3c; }
+.msg { position: absolute; bottom: var(--g); width: 100%; text-align: center; opacity: .6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-layer, .obi.enter { animation: none; }
+  .obi, .cover-fade { transition: none; }
+}

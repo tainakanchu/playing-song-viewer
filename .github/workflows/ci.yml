@@ -1,0 +1,91 @@
+name: CI
+on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - "viewer/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/ci.yml"
+  push:
+    branches: [master]
+    paths:
+      - "agent/**"
+      - "viewer/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  viewer:
+    name: viewer (test + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  agent-test:
+    name: agent (cargo test, Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - run: cargo test --locked
+
+  agent-windows:
+    name: agent (Windows release build + embedded viewer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # same as root `build:agent-www`, but with explicit bash so find/cp work on Windows
+      - name: Build viewer and copy into agent/www
+        shell: bash
+        run: |
+          pnpm -C viewer build
+          mkdir -p agent/www
+          find agent/www -mindepth 1 ! -name .gitkeep -delete
+          cp -r viewer/dist/. agent/www/
+          ls -la agent/www
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - name: cargo build --release
+        working-directory: agent
+        run: cargo build --release --locked
+      - name: Collect artifact
+        shell: bash
+        run: |
+          mkdir -p dist-agent
+          cp agent/target/release/psv-agent.exe agent/start.bat agent/psv-agent.toml.example dist-agent/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psv-agent-windows
+          path: dist-agent/
+          if-no-files-found: error

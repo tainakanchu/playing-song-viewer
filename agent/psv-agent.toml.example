@@ -1,0 +1,10 @@
+# Rename to psv-agent.toml and put it next to psv-agent.exe (all keys optional)
+icecast_bind = "127.0.0.1"   # Traktor runs on the same PC
+icecast_port = 8000          # Traktor broadcasting: address 127.0.0.1, port 8000, mount empty
+http_bind = "0.0.0.0"        # LAN fallback must be reachable from the phone
+http_enabled = true
+http_port = 8080             # LAN fallback: http://<PC IP>:8080/
+ble_enabled = true
+# collection_path = 'C:\Users\kanch\Documents\Native Instruments\Traktor 4.5.0\collection.nml'  # default: auto-detect newest version
+art_max_px = 480
+art_max_bytes = 61440
