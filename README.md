@@ -56,6 +56,7 @@ LAN フォールバック: 同じネットワークなら `http://<PC の IP>:80
 - チューザーに PC が出ない: `?any=1` を付けて開き、全デバイスから選ぶ。PC の Bluetooth がオンか、他のアプリが BLE を占有していないかも確認。
 - 接続が固まった / 違う PC を選んだ: 画面のステータスドットを長押しすると再選択できる。
 - 曲が出ない: エージェントのログに `meta in` の行が出ているか確認。出なければ Traktor の Broadcasting 設定と Broadcast ON を見直す。
+- アートが出ない (`art: not found (not in collection ...)`): Traktor は collection.nml を終了時にしか保存しないため、最後の保存以降に取り込んだ曲は collection に無い。エージェントは collection から推定した音楽フォルダ (例: `iTunes Media\Music`) をファイル名 (= 曲名) で探してアートを出す (ログに `via fs-index`)。別の場所に置いた曲は `psv-agent.toml` の `music_dirs` にフォルダを追加する。
 - アートの表示が遅い: `psv-agent.toml` の `art_max_bytes` を下げる (既定 61440)。`art_max_px` も調整可。
 - iPad / iPhone: Safari は Web Bluetooth 非対応。iPad は Bluefy で Viewer の URL を開き「PCに接続」をタップする (実機で動作確認済み)。代替として LAN モード (`http://<PC>:8080/`) も使える。
 

@@ -100,6 +100,16 @@ pub fn lower_thread_priority() {
     }
 }
 
+/// Background mode for the current thread (low CPU *and* I/O priority on Windows), for
+/// the music folder scan.
+pub fn background_thread_mode() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+}
+
 /// JPEG qualities tried (in order) at each size before shrinking the pixel size.
 /// Quality is reduced first (down to q55, still clean at phone size); only then
 /// is the image made smaller.
