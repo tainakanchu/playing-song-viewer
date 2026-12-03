@@ -12,6 +12,10 @@ pub struct Config {
     pub http_enabled: bool,
     pub http_port: u16,
     pub ble_enabled: bool,
+    /// BLE notifications kept in flight at once (1 = strictly one at a time).
+    pub ble_notify_window: usize,
+    /// Request ThroughputOptimized connection parameters (Windows 11). Set false if disconnects increase.
+    pub ble_tune_link: bool,
     pub collection_path: Option<PathBuf>,
     pub art_max_px: u32,
     pub art_max_bytes: usize,
@@ -26,9 +30,11 @@ impl Default for Config {
             http_enabled: true,
             http_port: 8080,
             ble_enabled: true,
+            ble_notify_window: 8,
+            ble_tune_link: true,
             collection_path: None,
-            art_max_px: 480,
-            art_max_bytes: 60 * 1024,
+            art_max_px: 360,
+            art_max_bytes: 24 * 1024,
         }
     }
 }
@@ -95,5 +101,7 @@ mod tests {
         assert_eq!(c.http_port, 9090);
         assert_eq!(c.icecast_port, 8000);
         assert!(c.collection_path.is_some());
+        assert_eq!(c.art_max_px, 360);
+        assert_eq!(c.art_max_bytes, 24 * 1024);
     }
 }

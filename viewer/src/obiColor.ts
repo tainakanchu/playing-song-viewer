@@ -86,13 +86,44 @@ export function obiColorFromPixels(data: Uint8ClampedArray): ObiColor {
   return { bg: css(rgb), fg, ground: css(hslToRgb(h, Math.min(s, 0.3), 0.07)) }
 }
 
-async function sample(src: string): Promise<ObiColor> {
+/** 画像をデコード済みの状態にする（decode() が使えなければ onload） */
+export async function loadImage(src: string): Promise<HTMLImageElement> {
   const img = new Image()
-  await new Promise<void>((ok, ng) => {
-    img.onload = () => ok()
-    img.onerror = () => ng(new Error('art load failed'))
-    img.src = src
-  })
+  img.src = src
+  try {
+    await img.decode()
+  } catch {
+    await new Promise<void>((ok, ng) => {
+      if (img.complete) return img.naturalWidth > 0 ? ok() : ng(new Error('art load failed'))
+      img.onload = () => ok()
+      img.onerror = () => ng(new Error('art load failed'))
+    })
+  }
+  return img
+}
+
+export interface PreparedArt {
+  url: string
+  color: ObiColor
+}
+
+/** 切替前にデコードと帯色の算出を済ませる。失敗したら null（アートなし扱い） */
+export async function prepareArt(blob: Blob): Promise<PreparedArt | null> {
+  const url = URL.createObjectURL(blob)
+  try {
+    const img = await loadImage(url)
+    return { url, color: sampleImage(img) }
+  } catch {
+    URL.revokeObjectURL(url)
+    return null
+  }
+}
+
+async function sample(src: string): Promise<ObiColor> {
+  return sampleImage(await loadImage(src))
+}
+
+function sampleImage(img: HTMLImageElement): ObiColor {
   const S = 32
   const c = document.createElement('canvas')
   c.width = c.height = S

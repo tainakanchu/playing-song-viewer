@@ -130,7 +130,7 @@ export class DemoTransport implements Transport {
       this.h.onMeta({ seq, ...t, bpm: t.bpm, hasArt })
       if (hasArt) {
         const blob = await makeArt(i)
-        setTimeout(() => this.h.onArt(seq, blob), 600) // 遅れて届くアートを再現
+        setTimeout(() => this.h.onArt(seq, blob), 500 + Math.random() * 3500) // 遅れて届くアートを再現（0.5〜4s）
       } else this.h.onArt(seq, null)
     }
     void tick()

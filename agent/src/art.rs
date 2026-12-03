@@ -100,7 +100,12 @@ pub fn lower_thread_priority() {
     }
 }
 
-/// Decode, fit into max_px square, encode JPEG (q80), and shrink until <= max_bytes.
+/// JPEG qualities tried (in order) at each size before shrinking the pixel size.
+/// Quality is reduced first (down to q55, still clean at phone size); only then
+/// is the image made smaller.
+const QUALITIES: [u8; 6] = [82, 76, 70, 65, 60, 55];
+
+/// Decode, fit into max_px square, encode JPEG and search quality/size until <= max_bytes.
 pub fn shrink(raw: &[u8], max_px: u32, max_bytes: usize) -> Result<Vec<u8>, String> {
     let img = decode_limited(raw)?;
     let mut size = max_px.max(32);
@@ -111,17 +116,19 @@ pub fn shrink(raw: &[u8], max_px: u32, max_bytes: usize) -> Result<Vec<u8>, Stri
             img.clone()
         };
         let rgb = DynamicImage::ImageRgb8(scaled.to_rgb8());
-        for q in [80u8, 70, 60, 50, 40] {
-            let mut out = Vec::with_capacity(64 * 1024);
+        let last_q = QUALITIES[QUALITIES.len() - 1];
+        for q in QUALITIES {
+            let mut out = Vec::with_capacity(max_bytes + 4096);
             JpegEncoder::new_with_quality(&mut out, q).encode_image(&rgb).map_err(|e| e.to_string())?;
-            if out.len() <= max_bytes || (size <= 64 && q == 40) {
+            if out.len() <= max_bytes || (size <= 64 && q == last_q) {
                 return Ok(out);
             }
         }
-        size = (size * 3 / 4).max(64);
-        if size == 64 && img.width().max(img.height()) <= 64 {
+        if size <= 64 {
             return Err("cannot fit size limit".into());
         }
+        // ~15% smaller per step (360 -> 306 -> 260 -> 221 -> ...)
+        size = (size * 85 / 100).max(64);
     }
 }
 
@@ -143,17 +150,32 @@ mod tests {
     #[test]
     fn shrink_respects_limits() {
         let png = noisy_png(1200, 900);
-        let j = shrink(&png, 480, 60 * 1024).unwrap();
-        assert!(j.len() <= 60 * 1024, "{}", j.len());
+        let j = shrink(&png, 360, 24 * 1024).unwrap();
+        assert!(j.len() <= 24 * 1024, "{}", j.len());
         let d = image::load_from_memory(&j).unwrap();
-        assert!(d.width() <= 480 && d.height() <= 480);
+        assert!(d.width() <= 360 && d.height() <= 360);
         assert_eq!(&j[..2], &[0xFF, 0xD8]);
     }
 
     #[test]
     fn small_image_kept() {
         let png = noisy_png(100, 100);
-        let j = shrink(&png, 480, 60 * 1024).unwrap();
+        let j = shrink(&png, 360, 24 * 1024).unwrap();
         assert_eq!(image::load_from_memory(&j).unwrap().width(), 100);
+    }
+
+    fn smooth_png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, ((x + y) % 256) as u8]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn typical_art_keeps_full_size() {
+        // smooth content fits 24KB at full 360px without shrinking the pixel size
+        let j = shrink(&smooth_png(1000, 1000), 360, 24 * 1024).unwrap();
+        assert!(j.len() <= 24 * 1024, "{}", j.len());
+        assert_eq!(image::load_from_memory(&j).unwrap().width(), 360);
     }
 }

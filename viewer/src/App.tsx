@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Fade } from './Fade'
 import { Obi } from './Obi'
-import { useObiColor, type ObiColor } from './obiColor'
+import { PAPER, prepareArt, type ObiColor, type PreparedArt } from './obiColor'
+import { acceptsArt, displayReducer, initialDisplayState, waitingSeq, type DisplayAction } from './displayState'
 import { useScreen } from './useScreen'
 import { loadConfig } from './config'
 import { BleTransport } from './transport/ble'
@@ -28,20 +29,29 @@ export function App() {
   useScreen()
   const [mode, setMode] = useState<Mode>(null)
   const [status, setStatus] = useState<ConnStatus>('idle')
-  const [meta, setMeta] = useState<TrackMeta | null>(null)
-  const [art, setArt] = useState<string | null>(null)
-  const [artPending, setArtPending] = useState(false)
+  const [state, dispatch] = useReducer(displayReducer<PreparedArt>, undefined, initialDisplayState<PreparedArt>)
+  const stateRef = useRef(state)
   const transport = useRef<Transport | null>(null)
-  const seqRef = useRef<number>(-1)
-  const artUrl = useRef<string | null>(null)
-  const artSeq = useRef<number>(-1) // アート表示済み（解決済み）の seq
 
-  const replaceArt = useCallback((url: string | null) => {
-    const old = artUrl.current
-    artUrl.current = url
-    setArt(url)
-    if (old) setTimeout(() => URL.revokeObjectURL(old), 2500)
+  // reducer は純粋なので、同じ action を ref 側にも即時適用して transport コールバックから最新状態を読めるようにする
+  const send = useCallback((a: DisplayAction<PreparedArt>) => {
+    stateRef.current = displayReducer(stateRef.current, a)
+    dispatch(a)
   }, [])
+
+  const meta = state.shown
+  const art = state.shownArt?.url ?? null
+  const color = state.shownArt?.color ?? PAPER
+  const artPending = state.pendingSeq >= 0
+
+  // 表示から外れたアートの objectURL は crossfade が終わってから解放
+  const prevUrl = useRef<string | null>(null)
+  useEffect(() => {
+    const old = prevUrl.current
+    prevUrl.current = art
+    if (old && old !== art) setTimeout(() => URL.revokeObjectURL(old), 2500)
+  }, [art])
+
   useEffect(() => {
     let dead = false
     void pickMode().then((m) => !dead && setMode(m))
@@ -54,44 +64,46 @@ export function App() {
     if (!mode || mode === 'none') return
     const handlers = {
       onStatus: setStatus,
-      onMeta: (m: TrackMeta) => {
-        const same = m.seq === seqRef.current && m.seq === artSeq.current
-        seqRef.current = m.seq
-        setMeta(m)
-        if (same) return // 既に表示済みの seq: アートを pending に戻さない
-        if (m.hasArt) setArtPending(true)
-        else {
-          artSeq.current = m.seq
-          setArtPending(false)
-          replaceArt(null)
-        }
-      },
+      onMeta: (m: TrackMeta) => send({ type: 'meta', meta: m, hold: cfg.hold }),
       onArt: (seq: number, blob: Blob | null) => {
-        if (seq !== seqRef.current || seq === artSeq.current) return
-        artSeq.current = seq
-        setArtPending(false)
-        replaceArt(blob ? URL.createObjectURL(blob) : null)
+        if (!acceptsArt(stateRef.current, seq)) return
+        if (!blob) return send({ type: 'art', seq, art: null })
+        // 切替フレームで何も待たないよう、先にデコードと帯色算出を済ませる
+        void prepareArt(blob).then((p) => {
+          if (!acceptsArt(stateRef.current, seq)) {
+            if (p) URL.revokeObjectURL(p.url)
+            return
+          }
+          send({ type: 'art', seq, art: p })
+        })
       },
     }
     const t: Transport = mode === 'ble' ? new BleTransport(handlers, cfg.any) : mode === 'http' ? new HttpTransport(handlers) : new DemoTransport(handlers)
     transport.current = t
     void t.start()
     return () => t.stop()
-  }, [mode, replaceArt])
+  }, [mode, send])
 
-  // アートが来ない場合: 8s で再送要求、20s でプレースホルダーに
+  // incoming を待つのは hold ms まで。過ぎたらプレースホルダーで切り替える
+  const staged = state.incoming !== null
   useEffect(() => {
-    if (!artPending) return
-    const t1 = setTimeout(() => void transport.current?.resend?.(), 8000)
-    const t2 = setTimeout(() => {
-      setArtPending(false)
-      replaceArt(null)
-    }, 20000)
+    if (!staged) return
+    const epoch = stateRef.current.epoch
+    const t = setTimeout(() => send({ type: 'timeout', epoch }), cfg.hold)
+    return () => clearTimeout(t)
+  }, [staged, state.epoch, send])
+
+  // アートが来ない場合: 6s で再送要求、20s で諦める（切替済みのプレースホルダーはそのまま）
+  const waiting = waitingSeq(state)
+  useEffect(() => {
+    if (waiting < 0) return
+    const t1 = setTimeout(() => void transport.current?.resend?.(), 6000)
+    const t2 = setTimeout(() => send({ type: 'giveup', seq: waiting }), 20000)
     return () => {
       clearTimeout(t1)
       clearTimeout(t2)
     }
-  }, [artPending, meta?.seq, replaceArt])
+  }, [waiting, send])
 
   // 全画面は useScreen の click ハンドラが後続で行う（requestDevice に user activation を先に使わせる）
   const connect = useCallback(() => {
@@ -109,7 +121,6 @@ export function App() {
     if (status !== 'connected') connect()
   }
 
-  const color = useObiColor(art)
   const showButton = mode === 'ble' && status !== 'connected' && !meta
   const dot = status === 'connected' ? 'ok' : status === 'idle' ? 'off' : 'warn'
 

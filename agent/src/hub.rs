@@ -1,7 +1,7 @@
 //! Shared "current state" + change notification for BLE / SSE consumers.
 
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meta {
@@ -20,6 +20,8 @@ pub struct Snapshot {
     pub art: Option<Arc<Vec<u8>>>,
     /// Internal monotonic version (never wraps in practice). 0 = nothing published yet.
     pub version: u64,
+    /// When the track change behind this state arrived ("meta in"), for latency logs.
+    pub t_in: Option<Instant>,
 }
 
 impl Snapshot {
@@ -58,12 +60,19 @@ impl Hub {
     }
 
     /// Publish a new state. Increments seq (wrapping) and wakes all waiters.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn publish(&self, meta: Meta, art: Option<Arc<Vec<u8>>>) -> Snapshot {
+        self.publish_at(meta, art, None)
+    }
+
+    /// Like `publish`, remembering when the underlying track change arrived.
+    pub fn publish_at(&self, meta: Meta, art: Option<Arc<Vec<u8>>>, t_in: Option<Instant>) -> Snapshot {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.seq = g.seq.wrapping_add(1);
         g.version += 1;
         g.meta = meta;
         g.art = art;
+        g.t_in = t_in;
         let s = g.clone();
         drop(g);
         self.cv.notify_all();

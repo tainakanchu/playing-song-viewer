@@ -182,7 +182,7 @@ fn main() {
 
     // ble
     let ble_line = if cfg.ble_enabled {
-        match ble::start(hub.clone()) {
+        match ble::start(hub.clone(), cfg.ble_notify_window, cfg.ble_tune_link) {
             Ok(s) => format!("OK  advertising ({s})  service {:032x}", ble::SERVICE_UUID),
             Err(e) => format!("NG  {e}"),
         }
