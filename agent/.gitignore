@@ -1,0 +1,4 @@
+target/
+# viewer build output (pnpm build:agent-www) is embedded at compile time; not committed
+www/*
+!www/.gitkeep
