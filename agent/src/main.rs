@@ -3,6 +3,7 @@
 mod art;
 mod ble;
 mod config;
+mod fsindex;
 mod http;
 mod httpreq;
 mod hub;
@@ -136,13 +137,27 @@ fn main() {
         Some(p) => format!("読み込み中… {}", p.display()),
         None => "NG: collection.nml が見つかりません (--collection で指定可)".into(),
     };
+    // filesystem fallback for tracks not (yet) in collection.nml
+    let music = {
+        let ntx = std::sync::Mutex::new(tx.clone());
+        fsindex::MusicFiles::new(cfg.music_dirs.clone(), cfg.music_dirs_auto, move || {
+            let _ = ntx.lock().unwrap_or_else(|e| e.into_inner()).send(pipeline::Msg::FsIndexReady);
+        })
+    };
+    if !cfg.music_dirs.is_empty() {
+        // configured folders: start right away (collection roots are added once it is loaded)
+        music.set_collection_paths(std::iter::empty());
+    }
+    music.start_periodic();
     {
-        let tx = tx.clone();
+        let (tx, coll2, music) = (tx.clone(), coll.clone(), music.clone());
         coll.start_load(move |r| match r {
-            Ok(_) => {
-                let _ = tx.send(pipeline::Msg::IndexReady);
+            Ok(_) => pipeline::collection_loaded(&coll2, &music, &tx),
+            Err(e) => {
+                log(&format!("collection: NG {e}"));
+                // still scan the auto/configured folders (none auto without a collection)
+                music.set_collection_paths(std::iter::empty());
             }
-            Err(e) => log(&format!("collection: NG {e}")),
         });
     }
 
@@ -154,7 +169,7 @@ fn main() {
 
     // pipeline
     {
-        let p = pipeline::Pipeline::new(hub.clone(), coll.clone(), tx.clone(), cfg.art_max_px, cfg.art_max_bytes);
+        let p = pipeline::Pipeline::new(hub.clone(), coll.clone(), music.clone(), tx.clone(), cfg.art_max_px, cfg.art_max_bytes);
         std::thread::Builder::new().name("pipeline".into()).spawn(move || p.run(rx)).expect("spawn pipeline");
     }
 

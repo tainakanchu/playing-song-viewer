@@ -10,3 +10,7 @@ art_max_px = 360             # jacket size sent to phones (BLE); 360px is plenty
 art_max_bytes = 24576        # JPEG quality is lowered first (down to q55), then the size shrinks
 # ble_notify_window = 8      # BLE notifications kept in flight (1 = send one at a time)
 ble_tune_link = true        # 接続パラメータの高速化要求（Windows 11）。切断が増える場合は false
+# 曲が collection.nml にまだ無いとき (Traktor は終了時にしか保存しない) は音楽フォルダを
+# ファイル名(=曲名)で探してアートを出す。フォルダは collection から自動推定 (例: iTunes Media\Music)。
+# music_dirs = ['D:\DJ\Downloads']   # 追加で探すフォルダ
+# music_dirs_auto = true             # false にすると music_dirs だけを探す

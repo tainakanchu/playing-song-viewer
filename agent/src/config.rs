@@ -19,6 +19,10 @@ pub struct Config {
     pub collection_path: Option<PathBuf>,
     pub art_max_px: u32,
     pub art_max_bytes: usize,
+    /// Extra music folders for the filesystem artwork fallback (tracks not yet in collection.nml).
+    pub music_dirs: Vec<String>,
+    /// Also derive music folders from collection.nml paths.
+    pub music_dirs_auto: bool,
 }
 
 impl Default for Config {
@@ -35,6 +39,8 @@ impl Default for Config {
             collection_path: None,
             art_max_px: 360,
             art_max_bytes: 24 * 1024,
+            music_dirs: Vec::new(),
+            music_dirs_auto: true,
         }
     }
 }
@@ -103,5 +109,9 @@ mod tests {
         assert!(c.collection_path.is_some());
         assert_eq!(c.art_max_px, 360);
         assert_eq!(c.art_max_bytes, 24 * 1024);
+        assert!(c.music_dirs.is_empty() && c.music_dirs_auto);
+        let c: super::Config = toml::from_str("music_dirs = ['D:\\DJ']\nmusic_dirs_auto = false\n").unwrap();
+        assert_eq!(c.music_dirs, vec!["D:\\DJ".to_string()]);
+        assert!(!c.music_dirs_auto);
     }
 }
