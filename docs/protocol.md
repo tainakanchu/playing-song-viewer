@@ -50,7 +50,7 @@ offset 7  ...     payload  chunk bytes
 
 ### Late artwork
 
-When a track changes, the agent waits up to about 1.5 s for the artwork (the file read and resize run in a worker thread) before publishing. If the artwork is not ready by then, it publishes the meta with `hasArt:false`. When the artwork finishes later, it publishes the same track again with a **new seq** and `hasArt:true`. Clients only ever need to "show the newest seq".
+When a track changes, the agent waits up to about 1.5 s for the artwork (the file read and resize run in a worker thread and normally take ~20 ms) before publishing. If the artwork is not ready by then, it publishes the meta with `hasArt:false`. When the artwork finishes later, it publishes the same track again with a **new seq** and `hasArt:true`. Clients only ever need to "show the newest seq".
 
 ## LAN HTTP fallback (default port 8080)
 

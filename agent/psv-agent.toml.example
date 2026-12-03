@@ -6,5 +6,7 @@ http_enabled = true
 http_port = 8080             # LAN fallback: http://<PC IP>:8080/
 ble_enabled = true
 # collection_path = 'C:\Users\kanch\Documents\Native Instruments\Traktor 4.5.0\collection.nml'  # default: auto-detect newest version
-art_max_px = 480
-art_max_bytes = 61440
+art_max_px = 360             # jacket size sent to phones (BLE); 360px is plenty at 1-3m
+art_max_bytes = 24576        # JPEG quality is lowered first (down to q55), then the size shrinks
+# ble_notify_window = 8      # BLE notifications kept in flight (1 = send one at a time)
+ble_tune_link = true        # 接続パラメータの高速化要求（Windows 11）。切断が増える場合は false

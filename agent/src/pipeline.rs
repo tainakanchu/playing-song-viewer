@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long we hold back the meta waiting for artwork before publishing without it.
+/// Artwork from a local disk normally takes ~12-25ms; viewers keep showing the old
+/// track until the new art arrives, so a long hold only adds latency.
 const ART_WAIT: Duration = Duration::from_millis(1500);
 const ART_CACHE: usize = 64;
 
@@ -32,6 +34,8 @@ pub struct Pipeline {
     /// Some(deadline) while waiting for artwork before first publish.
     pending: Option<Instant>,
     published_with_art: bool,
+    /// When the current track's metadata arrived from Traktor.
+    t_in: Option<Instant>,
     cache: HashMap<String, Option<Arc<Vec<u8>>>>,
     cache_order: VecDeque<String>,
 }
@@ -50,6 +54,7 @@ impl Pipeline {
             found_entry: false,
             pending: None,
             published_with_art: false,
+            t_in: None,
             cache: HashMap::new(),
             cache_order: VecDeque::new(),
         }
@@ -122,6 +127,7 @@ impl Pipeline {
         }
         crate::log(&format!("meta in ({via}): {} - {}", info.artist, info.title));
         self.last_raw = Some(info.clone());
+        self.t_in = Some(Instant::now());
         self.resolve_and_go(info, true);
     }
 
@@ -221,10 +227,11 @@ impl Pipeline {
 
     fn publish(&mut self, art: Option<Arc<Vec<u8>>>, note: &str) {
         self.published_with_art = art.is_some();
-        let s = self.hub.publish(self.meta.clone(), art);
+        let s = self.hub.publish_at(self.meta.clone(), art, self.t_in);
         let m = &s.meta;
         let who = if m.artist.is_empty() { m.title.clone() } else { format!("{} - {}", m.artist, m.title) };
         let bpm = m.bpm.map(|b| format!("  {b:.1}bpm")).unwrap_or_default();
-        crate::log(&format!("▶ {who}{bpm}  [{note}]  seq={}", s.seq));
+        let since = self.t_in.map(|t| format!("  (+{}ms since meta in)", t.elapsed().as_millis())).unwrap_or_default();
+        crate::log(&format!("▶ {who}{bpm}  [{note}]  seq={}{since}", s.seq));
     }
 }
