@@ -1,11 +1,9 @@
 import qrcode from 'qrcode-generator'
 import type { ObiColor } from '../obiColor'
 import type { TrackMeta } from '../types'
+import { htmlLang, SANS_JA, SANS_ZH, SERIF_JA, SERIF_ZH, textLang } from '../script'
 
 /** canvas に描く 2D の素材（帯・ディスク・ケース表面の映り込み） */
-
-const SERIF = '"Noto Serif CJK JP", "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", serif'
-const SANS = '"Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "YuGothic", sans-serif'
 
 type Ctx = CanvasRenderingContext2D & { lang?: string; letterSpacing?: string }
 
@@ -160,14 +158,20 @@ export function paintObi(meta: TrackMeta, color: ObiColor, qr: boolean, aspect: 
   g.fillStyle = color.fg
   g.textBaseline = 'middle'
 
-  const serif = (px: number) => `900 ${px}px ${SERIF}`
-  const sans = (px: number) => `700 ${px}px ${SANS}`
+  const titleLang = textLang(meta.title)
+  const artistLang = textLang(meta.artist)
+  const serifFamily = titleLang === 'zh' ? SERIF_ZH : SERIF_JA
+  const sansFamily = artistLang === 'zh' ? SANS_ZH : SANS_JA
+  const serif = (px: number) => `900 ${px}px ${serifFamily}`
+  const sans = (px: number) => `700 ${px}px ${sansFamily}`
+  if ('lang' in g) g.lang = htmlLang(titleLang)
   const title = fit(g, meta.title, serif, textW, titleH, 2, 1.1, 30, titleH * 0.86)
   g.font = serif(title.px)
   if ('letterSpacing' in g) g.letterSpacing = `${Math.round(title.px * 0.02)}px`
   title.lines.forEach((l, i) => g.fillText(l, padX, padY + title.px * (0.5 + i * 1.1)))
 
   const artistMax = Math.max(Math.min(artistH, title.px * 0.6), 26)
+  if ('lang' in g) g.lang = htmlLang(artistLang)
   const artist = fit(g, meta.artist, sans, textW, artistH, 1, 1, 22, artistMax)
   g.font = sans(artist.px)
   if ('letterSpacing' in g) g.letterSpacing = `${Math.round(artist.px * 0.03)}px`

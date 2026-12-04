@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'react-qr-code'
 import { useFitText } from './useFitText'
+import { htmlLang, textLang } from './script'
 import type { ObiColor } from './obiColor'
 import type { TrackMeta } from './types'
 
@@ -49,10 +50,10 @@ function ObiFace({ meta, qr, enter }: { meta: TrackMeta; qr: boolean; enter: boo
   const showQr = qr && !!meta.title
   return (
     <div className={`obi${enter ? ' enter' : ''}${showQr ? ' has-qr' : ''}`}>
-      <h1 className="obi-title" ref={title} lang="ja">
+      <h1 className="obi-title" ref={title} lang={htmlLang(textLang(meta.title))}>
         {meta.title}
       </h1>
-      <p className="obi-artist" ref={artist} lang="ja">
+      <p className="obi-artist" ref={artist} lang={htmlLang(textLang(meta.artist))}>
         {meta.artist}
       </p>
       {showQr && (

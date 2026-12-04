@@ -9,6 +9,9 @@
   --case: #1b1b1b;
   --serif: "Noto Serif CJK JP", "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", serif;
   --sans: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "YuGothic", sans-serif;
+  /* 日本語フォントに無い漢字を含む曲名・アーティスト用（script.ts の textLang が zh と判定したもの） */
+  --serif-zh: "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --sans-zh: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --ease-slide: cubic-bezier(.2, .75, .2, 1);
   /* 余白 */
   --g: max(16px, 4vmin);
@@ -77,6 +80,8 @@ body {
   grid-area: artist;
   font-family: var(--sans); font-weight: 700; line-height: 1.25; letter-spacing: .03em;
 }
+.obi-title:lang(zh) { font-family: var(--serif-zh); }
+.obi-artist:lang(zh) { font-family: var(--sans-zh); }
 /* バーコードの位置に QR。白地＋静寂域 */
 .obi-code { grid-area: code; background: #fff; padding: calc(var(--j) * .012); aspect-ratio: 1; }
 
