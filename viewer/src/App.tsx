@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { Fade } from './Fade'
 import { Obi } from './Obi'
 import { PAPER, prepareArt, type ObiColor, type PreparedArt } from './obiColor'
@@ -8,13 +8,13 @@ import { loadConfig } from './config'
 import { BleTransport } from './transport/ble'
 import { HttpTransport, probeHttp } from './transport/http'
 import { DemoTransport } from './transport/demo'
+// 3D 表示は静的に取り込む。iPad の Bluefy は Service Worker が無く、遅延読込だとオフライン時に ?style=case へ切り替えられないため
+import CaseView from './case3d/CaseView'
 import type { ConnStatus, TrackMeta, Transport } from './types'
 
 const params = new URLSearchParams(location.search)
 const cfg = loadConfig()
 const showQr = cfg.qr
-// 3D 表示は ?style=case のときだけ読み込む（three.js を既定の平面表示に載せない）
-const CaseView = lazy(() => import('./case3d/CaseView'))
 
 type Mode = 'ble' | 'http' | 'demo' | 'none' | null
 
@@ -134,14 +134,14 @@ export function App() {
       {use3d ? (
         (meta || !showButton) && (
           <Guard3d onError={to2d}>
-            <Suspense fallback={null}>
+            <>
               <CaseView meta={meta} art={state.shownArt} qr={showQr} onFail={to2d} />
               {meta && (
                 <h1 className="sr-only" lang="ja">
                   {meta.title} / {meta.artist}
                 </h1>
               )}
-            </Suspense>
+            </>
           </Guard3d>
         )
       ) : (

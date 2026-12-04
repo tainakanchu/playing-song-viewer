@@ -5,8 +5,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 // base './' : GitHub Pages (/playing-song-viewer/) とエージェント配信 (/) の両方で同一ビルドが動く。
 export default defineConfig({
   base: './',
-  // three.js を含む 3D 表示チャンク（?style=case のときだけ遅延読込、約 540kB）。PWA の precache 上限 2MiB には収まる
-  build: { chunkSizeWarningLimit: 600 },
+  // three.js（3D 表示）を本体に静的に含める（Bluefy は SW が無いため、初回ロードで全コードを読み込んでおく）。PWA の precache 上限 2MiB には収まる
+  build: { chunkSizeWarningLimit: 1000 },
   plugins: [
     react(),
     VitePWA({
